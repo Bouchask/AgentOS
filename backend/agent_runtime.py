@@ -13,7 +13,10 @@ from mcp.client import MCPClient
 from mcp.discovery import discover_tools
 from mcp.registry import ToolRegistry
 from mcp.transport import LocalPythonTransport
-from services.memory import InMemoryConversationRepository, MemoryService
+from services.memory import MemoryService
+from services.persistence import SQLiteConversationRepository
+from services.report import PdfReportService
+from services.fallback import ModelFallbackClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +31,7 @@ class AgentRuntime:
     mcp_client: MCPClient
     memory: MemoryService
     orchestrator: Orchestrator
+    report_service: PdfReportService
 
 
 async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
@@ -42,19 +46,24 @@ async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
     await discover_tools(registry)
     transport = LocalPythonTransport(registry)
     mcp_client = MCPClient(registry, transport)
-    memory = MemoryService(InMemoryConversationRepository())
+    # SQLite gives the API durable local sessions without requiring Redis or
+    # MongoDB.  The repository remains injectable, so tests can still use the
+    # in-memory implementation and deployments can select a remote backend.
+    memory = MemoryService(SQLiteConversationRepository(settings.sqlite_path))
     llm_manager = LLMManager(ollama_host=settings.ollama_url)
     prompt_engineer = PromptEngineer()
     planner = Planner()
+    resilient_llm = ModelFallbackClient(llm_manager)
     orchestrator = Orchestrator(
-        llm_manager,
+        resilient_llm,
         planner,
         prompt_engineer,
         memory=memory,
         mcp_client=mcp_client,
     )
+    report_service = PdfReportService(llm_manager, mcp_client)
     return AgentRuntime(
-        llm_manager=llm_manager,
+        llm_manager=resilient_llm,
         prompt_engineer=prompt_engineer,
         planner=planner,
         registry=registry,
@@ -62,4 +71,5 @@ async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
         mcp_client=mcp_client,
         memory=memory,
         orchestrator=orchestrator,
+        report_service=report_service,
     )

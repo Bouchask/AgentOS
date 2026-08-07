@@ -17,6 +17,9 @@ async def test_agent_runtime_connects_orchestrator_to_discovered_mcp_tools() -> 
     assert [tool.name for tool in await runtime.registry.list_tools()] == [
         "analysis",
         "filesystem",
+        "gmail",
+        "latex",
         "mongodb",
+        "pdf",
         "search",
     ]

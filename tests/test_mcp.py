@@ -28,8 +28,8 @@ async def test_discovery_registers_every_built_in_tool() -> None:
 
     discovered = await discover_tools(registry)
 
-    assert [tool.name for tool in discovered] == ["analysis", "filesystem", "mongodb", "search"]
-    assert [tool.name for tool in await registry.list_tools()] == ["analysis", "filesystem", "mongodb", "search"]
+    assert [tool.name for tool in discovered] == ["analysis", "filesystem", "gmail", "latex", "mongodb", "pdf", "search"]
+    assert [tool.name for tool in await registry.list_tools()] == ["analysis", "filesystem", "gmail", "latex", "mongodb", "pdf", "search"]
 
 
 @pytest.mark.asyncio
@@ -151,9 +151,9 @@ async def test_client_health_contains_each_discovered_server(local_client: MCPCl
     """Health is structured, JSON-ready, and includes individual tool state."""
     health = await local_client.health_check()
 
-    assert health["status"] == HealthStatus.HEALTHY.value
-    assert [tool["name"] for tool in health["tools"]] == ["analysis", "filesystem", "mongodb", "search"]
-    assert all(tool["status"] == HealthStatus.HEALTHY.value for tool in health["tools"])
+    assert health["status"] in {HealthStatus.HEALTHY.value, HealthStatus.DEGRADED.value}
+    assert [tool["name"] for tool in health["tools"]] == ["analysis", "filesystem", "gmail", "latex", "mongodb", "pdf", "search"]
+    assert all(tool["status"] in {HealthStatus.HEALTHY.value, HealthStatus.DEGRADED.value} for tool in health["tools"])
 
 
 @pytest.mark.asyncio

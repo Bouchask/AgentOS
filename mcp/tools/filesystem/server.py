@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ...models import HealthStatus, ToolHealth, ToolInfo, ToolRequest, ToolResult
@@ -72,4 +73,4 @@ class FilesystemToolServer:
 
 def create_server() -> FilesystemToolServer:
     """Create the default sandboxed server for automatic discovery."""
-    return FilesystemToolServer()
+    return FilesystemToolServer(root=Path(os.getenv("MCP_FILESYSTEM_ROOT", Path.cwd())))

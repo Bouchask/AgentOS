@@ -5,6 +5,7 @@ from config.settings import APISettings
 from .lifespan import application_lifespan
 from .logging import configure_application_logger
 from .middleware import register_middleware
+from .observability import RequestObservability
 from .routes import create_chat_router, create_health_router, create_memory_router, create_tools_router
 
 def create_app(settings: APISettings | None = None, *, dependency_factory: Any | None = None):
@@ -15,6 +16,7 @@ def create_app(settings: APISettings | None = None, *, dependency_factory: Any |
     config = settings or APISettings()
     app = FastAPI(title=config.app_name, version=config.version, debug=config.debug, lifespan=application_lifespan, docs_url="/docs", redoc_url="/redoc", openapi_url="/openapi.json")
     app.state.settings, app.state.logger = config, configure_application_logger(config.log_level)
+    app.state.observability = RequestObservability(app.state.logger)
     if dependency_factory is not None: app.state.dependency_factory = dependency_factory
     register_middleware(app, config)
     @app.exception_handler(RequestValidationError)

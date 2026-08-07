@@ -1,0 +1,9 @@
+.git
+.gitignore
+venv
+frontend/node_modules
+frontend/dist
+__pycache__
+*.pyc
+generated_pdfs
+.env

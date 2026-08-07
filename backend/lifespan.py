@@ -12,7 +12,7 @@ DependencyFactory = Callable[[APISettings, Any], Any]
 async def build_dependencies(settings: APISettings, logger: Any) -> BackendDependencies:
     """Compose production collaborators once during startup without HTTP coupling."""
     runtime = await build_agent_runtime(settings)
-    return BackendDependencies(settings, logger, runtime.llm_manager, runtime.prompt_engineer, runtime.planner, runtime.registry, runtime.transport, runtime.mcp_client, runtime.memory, runtime.orchestrator)
+    return BackendDependencies(settings, logger, runtime.llm_manager, runtime.prompt_engineer, runtime.planner, runtime.registry, runtime.transport, runtime.mcp_client, runtime.memory, runtime.orchestrator, runtime.report_service)
 
 @asynccontextmanager
 async def application_lifespan(app: Any) -> AsyncIterator[None]:

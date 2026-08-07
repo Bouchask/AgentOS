@@ -17,7 +17,7 @@ MCPClient            validates, times, retries, and routes the request
         ↓
 ToolRegistry         resolves an enabled capability
         ↓
-Tool server          search, filesystem, analysis, or MongoDB mock
+Tool server          search, filesystem, PDF, Gmail, analysis, or MongoDB mock
         ↓
 Orchestrator         grounds the model with the tool result
         ↓
@@ -26,7 +26,7 @@ LLMManager           generates the final response
 API / dashboard
 ```
 
-The pipeline is asynchronous and dependency-injected. It can run without an external database or search service; the built-in tools are deterministic local implementations intended for safe development and testing.
+The pipeline is asynchronous and dependency-injected. It can run without an external database or search service: chat sessions use a local SQLite file by default, and the built-in tools are deterministic local implementations intended for safe development and testing.
 
 ## Repository map
 
@@ -96,10 +96,20 @@ Built-in tools are discovered recursively from `mcp/tools/*/server.py`:
 
 - `search`: deterministic placeholder results; no network call;
 - `filesystem`: read, list, and find inside a configured root; no writes;
+- `pdf`: extract text from sandboxed PDF files using `pypdf` or Poppler `pdftotext`;
 - `analysis`: summaries, keywords, and simple classification;
-- `mongodb`: validated mock query and mutation shapes; no database connection or persistence.
+- `latex`: compiles bounded LaTeX source into a PDF artifact using local `pdflatex` with shell escape disabled;
+- `mongodb`: validated mock query and mutation shapes; no database connection or persistence;
+- `gmail`: guarded Gmail-shaped operations; returns safe no-op responses until OAuth is configured.
 
 Every tool request is validated as JSON, checked against registry enablement, executed behind a transport boundary, timed, and returned as a typed `ToolResult`. Unknown and disabled tools are rejected before a handler is called.
+
+Web search is provider-based. It uses an offline deterministic provider by
+default, so local tests never call the internet. Set
+`MCP_WEB_SEARCH_ENABLED=true` to use the open DuckDuckGo Instant Answer API,
+or inject a Brave, SearXNG, SerpAPI, or internal provider behind the same
+`SearchProvider` protocol. PDF extraction uses the open-source `pypdf` package
+when installed and falls back to Poppler's `pdftotext` executable.
 
 ## API
 
@@ -108,12 +118,45 @@ Start the backend and inspect the generated OpenAPI documentation at `http://127
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `POST` | `/chat` | Run a user turn through the Orchestrator |
+| `POST` | `/chat/upload` | Import a PDF/resume, extract text through MCP, and analyze it in the current session |
 | `GET` | `/health` | Report application, agent, MCP, transport, memory, and tool health |
 | `GET` | `/tools` | List enabled MCP tools |
 | `POST` | `/tools/{tool_name}` | Execute a tool through `MCPClient` |
+| `GET` | `/tools/latex/artifacts/{filename}` | Preview or download a generated PDF (`?download=true`) |
+| `GET` | `/memory` | List sessions visible to the current tenant |
 | `GET` | `/memory/{session_id}` | Read conversation history |
 | `POST` | `/memory/{session_id}` | Append a conversation turn |
 | `DELETE` | `/memory/{session_id}` | Clear one session |
+
+Conversation turns are persisted in SQLite at `data/chat_sessions.sqlite3` by
+default. Set `SQLITE_PATH` to choose another file (or a mounted volume). The
+database is created automatically on backend startup; session identifiers are
+parameterized in every query and tenant-scoped identifiers are preserved by the
+API. Redis and MongoDB repository adapters remain available for deployments
+that need shared remote storage.
+
+The dashboard stores its current session identifier in browser local storage and
+restores saved turns on reload. “New session” rotates that identifier while
+leaving previous SQLite history available through the memory API.
+
+### Generate a PDF with the LaTeX tool
+
+The local MCP client can compile a document and return the generated artifact path:
+
+```python
+result = await client.execute_tool(
+    "latex",
+    {
+        "filename": "snack-report",
+        "source": r"""\documentclass{article}
+\begin{document}
+Fast Food Snack Management Report
+\end{document}""",
+    },
+)
+```
+
+Successful results contain `pdf_path`, `filename`, `size_bytes`, and compile latency. The output is written under `generated_pdfs/` by default. Filenames are restricted to safe basenames, source size is bounded, and `pdflatex` runs with `-no-shell-escape`.
 
 Chat request example:
 
@@ -124,6 +167,18 @@ Chat request example:
   "session_id": "demo-session"
 }
 ```
+
+The dashboard's `＋ PDF` composer button sends a multipart request to
+`/chat/upload`. The PDF is extracted through the MCP `pdf` server, its text is
+included in the current session context, and the temporary upload is removed
+after processing. Image-only PDFs require an OCR service, which is intentionally
+not enabled by default.
+
+Email operations use the same guarded pattern. The `gmail` tool is registered
+even in local development, so planner requests never fail with “tool not
+found”. Configure an OAuth-backed `GmailProvider` before enabling real mailbox
+reads or sends; the default provider never contacts Google and reports
+`applied: false`.
 
 ## Installation
 
@@ -205,6 +260,11 @@ export OLLAMA_URL="http://127.0.0.1:11434"
 export DEFAULT_MODEL="qwen2.5:3b"
 export LOG_LEVEL="INFO"
 export REQUEST_TIMEOUT="30"
+export SQLITE_PATH="data/chat_sessions.sqlite3"
+export MCP_FILESYSTEM_ROOT="$(pwd)"
+export MCP_WEB_SEARCH_ENABLED="false"
+export MCP_WEB_SEARCH_TIMEOUT="10"
+export MAX_UPLOAD_SIZE="10485760"
 ```
 
 The frontend development proxy is configured in `frontend/vite.config.ts`. Set up a production reverse proxy or change the API base configuration when serving the dashboard from a different origin.
@@ -218,11 +278,22 @@ source venv/bin/activate
 python -m pytest -q
 ```
 
-The tests do not require Ollama, internet access, a database, or a real MCP server. They use fake model boundaries and deterministic local tools. Frontend type checking and production bundling are verified with:
+The tests do not require Ollama, internet access, an external database, or a real MCP server. SQLite tests use temporary files and deterministic local tools. Frontend type checking and production bundling are verified with:
 
 ```bash
 cd frontend
 npm run build
+```
+
+## Container deployment
+
+The backend can be started with Docker Compose. Redis, MongoDB, and a named
+SQLite volume are included as durable infrastructure services; set
+`REQUIRE_API_KEY=true` and provide a long random `API_KEY` outside local
+development.
+
+```bash
+docker compose up --build
 ```
 
 ## Design and engineering principles

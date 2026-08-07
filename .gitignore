@@ -33,7 +33,10 @@ ENV/
 logs/
 *.pid
 *.sqlite3
+*.sqlite3-*
 *.db
+*.db-*
+generated_pdfs/
 
 # Frontend dependencies and builds
 frontend/node_modules/

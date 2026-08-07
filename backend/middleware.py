@@ -15,8 +15,18 @@ def register_middleware(app: Any, settings: Any) -> None:
     async def observability_and_security(request: Any, call_next: Any) -> Any:
         """Enforce body bounds and attach request/latency identifiers to every response."""
         request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+        from backend.security import authenticate
+        if settings.require_api_key and request.url.path not in {"/health", "/docs", "/openapi.json", "/redoc"} and authenticate(request, settings) is None:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=401, content={"success": False, "data": None, "error": {"code": "unauthorized", "message": "Valid API credentials are required."}, "metadata": {"request_id": request_id, "latency_ms": 0}})
+        tenant = authenticate(request, settings)
+        if tenant is not None:
+            request.state.tenant = tenant
         content_length = request.headers.get("content-length")
-        if content_length is not None and int(content_length) > settings.max_request_size:
+        # Multipart boundaries and form fields add a small envelope around the
+        # binary file; the route enforces the exact file-size limit itself.
+        max_body_size = settings.max_upload_size + 256_000 if request.url.path == "/chat/upload" else settings.max_request_size
+        if content_length is not None and int(content_length) > max_body_size:
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=413, content={"success": False, "data": None, "error": {"code": "request_too_large", "message": "Request body exceeds configured size."}, "metadata": {"request_id": request_id, "latency_ms": 0}})
         start = time.monotonic()
@@ -27,4 +37,7 @@ def register_middleware(app: Any, settings: Any) -> None:
         response.headers["X-Process-Time-Ms"] = f"{latency_ms:.2f}"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        observability = getattr(request.app.state, "observability", None)
+        if observability is not None:
+            await observability.observe(request.method, request.url.path, response.status_code, latency_ms)
         return response

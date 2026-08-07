@@ -665,6 +665,7 @@ class Orchestrator:
             metadata={
                 "request_id": request_id,
                 "plan_reasoning": plan.reasoning,
+                "tool_output": tool_result.output,
                 **prepared_prompt.engineering_metadata,
                 **plan.planning_metadata,
             },

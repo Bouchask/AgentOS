@@ -1,0 +1,30 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      REDIS_URL: redis://redis:6379/0
+      MONGO_URL: mongodb://mongo:27017
+      SQLITE_PATH: /app/data/chat_sessions.sqlite3
+      REQUIRE_API_KEY: ${REQUIRE_API_KEY:-false}
+      API_KEY: ${API_KEY:-}
+    volumes:
+      - sqlite-data:/app/data
+    depends_on:
+      - redis
+      - mongo
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  redis-data:
+  mongo-data:
+  sqlite-data:

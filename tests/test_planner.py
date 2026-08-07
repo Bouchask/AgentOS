@@ -77,6 +77,7 @@ async def test_direct_plan_selects_model_without_tool(
         ("Check my calendar", "calendar"),
         ("Send an email to the engineering team", "gmail"),
         ("Read the files in the project directory", "filesystem"),
+        ("Read file reports/mcp.pdf", "pdf"),
         ("Find open GitHub issues", "github"),
     ],
 )
@@ -92,7 +93,10 @@ async def test_tool_dependent_requests_create_tool_plan(
     assert plan.strategy is ExecutionStrategy.SINGLE_TOOL
     assert plan.tool_call is not None
     assert plan.tool_name == expected_tool
-    assert plan.tool_arguments["query"] == prompt
+    if expected_tool == "pdf":
+        assert plan.tool_arguments["path"] == "reports/mcp.pdf"
+    else:
+        assert plan.tool_arguments["query"] == prompt
     assert 0.0 <= plan.confidence <= 1.0
 
 

@@ -148,6 +148,7 @@ class PlannerConfig(BaseModel):
             "calendar": "calendar",
             "email": "gmail",
             "filesystem": "filesystem",
+            "pdf": "pdf",
             "github": "github",
             "calculator": "calculator",
             "terminal": "terminal",
@@ -264,6 +265,7 @@ class CapabilityToolSelector:
         ("database", r"\b(query (?:the )?(?:database|mongodb)|find (?:records|documents)|database records?)\b"),
         ("calendar", r"\b(check|add to|create|update) (?:my )?(?:calendar|schedule)|\bschedule (?:a )?(?:meeting|appointment)\b"),
         ("email", r"\b(send|read|check|search) (?:an )?email\b|\b(?:gmail|inbox)\b"),
+        ("pdf", r"\b(?:read|extract|open|summarize|analyze)\s+(?:(?:the|a)\s+)?(?:text from\s+|contents of\s+)?(?:pdf\b|file\s+[^\s]+\.pdf\b)|\bpdf file\b"),
         ("filesystem", r"\b(list|read|open|find) (?:the )?(?:files?|folders?|directories)\b"),
         ("github", r"\b(github|pull request|repository|issue)\b"),
         ("calculator", r"\b(calculate|compute)\b|\d+\s*[+*/^-]\s*\d+"),
@@ -282,7 +284,7 @@ class CapabilityToolSelector:
             if re.search(pattern, text, re.IGNORECASE) and capability in self._tools:
                 return ToolCall(
                     tool_name=self._tools[capability],
-                    arguments={"query": self._query(text)},
+                    arguments=self._arguments(capability, text),
                     reason=f"The request explicitly requires the {capability} capability.",
                     confidence=0.95,
                     # Arithmetic is deterministic and normally answerable by
@@ -305,6 +307,20 @@ class CapabilityToolSelector:
     def _query(self, text: str) -> str:
         """Produce bounded input suitable for a future tool adapter."""
         return text[: self._max_query_characters].strip()
+
+    def _arguments(self, capability: str, text: str) -> dict[str, Any]:
+        """Build capability-specific JSON arguments without executing tools."""
+        if capability == "pdf":
+            match = re.search(r"(?:file|pdf|document)\s+(?:at|named|called)?\s*[`'\"]?([^\s`'\"]+\.pdf)\b", text, re.IGNORECASE)
+            return {"path": match.group(1) if match else ""}
+        if capability == "filesystem":
+            action = "list" if re.search(r"\b(list|folder|directory|directories)\b", text, re.IGNORECASE) else "find" if re.search(r"\bfind\b", text, re.IGNORECASE) else "read"
+            match = re.search(r"(?:file|folder|directory)\s+(?:at|named|called)?\s*[`'\"]?([^\s`'\"]+)", text, re.IGNORECASE)
+            return {"query": self._query(text), "action": action, "path": match.group(1) if match else "."}
+        if capability == "email":
+            operation = "send" if re.search(r"\bsend\b", text, re.IGNORECASE) else "read" if re.search(r"\b(read|check)\b", text, re.IGNORECASE) else "search"
+            return {"query": self._query(text), "operation": operation}
+        return {"query": self._query(text)}
 
 
 class Planner:

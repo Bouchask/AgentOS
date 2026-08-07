@@ -23,6 +23,7 @@ class BackendDependencies:
     mcp_client: Any
     memory: Any
     orchestrator: Any
+    report_service: Any | None = None
 
 def get_dependencies(request: Request) -> BackendDependencies:
     """Resolve initialized dependencies from FastAPI application state.

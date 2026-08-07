@@ -8,4 +8,4 @@ def test_factory_registers_openapi_and_routes():
     assert app.openapi_url == "/openapi.json"
     paths = {route.path for route in app.routes if hasattr(route, "path")}
     paths.update(path for router in app.router.routes if hasattr(router, "original_router") for path in (route.path for route in router.original_router.routes))
-    assert {"/chat", "/health", "/tools", "/memory/{session_id}"}.issubset(paths)
+    assert {"/chat", "/chat/upload", "/health", "/tools", "/memory", "/memory/{session_id}"}.issubset(paths)

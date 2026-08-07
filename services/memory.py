@@ -50,4 +50,9 @@ class MemoryService:
         return "\n".join(f"User: {turn.user_message}\nAssistant: {turn.assistant_message}" for turn in turns)
     async def clear(self, session_id: str) -> None: """Delete one session from the injected repository."""; await self._repository.clear(session_id)
     async def sessions(self) -> tuple[str, ...]: """Return known session identifiers."""; return tuple(await self._repository.sessions())
-    async def health_check(self) -> bool: """In-memory storage has no remote dependency."""; return True
+    async def health_check(self) -> bool:
+        """Report storage health when the injected repository exposes a check."""
+        checker = getattr(self._repository, "health_check", None)
+        if checker is None:
+            return True
+        return bool(await checker())
