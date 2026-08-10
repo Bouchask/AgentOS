@@ -654,22 +654,34 @@ class LLMManager:
         """
         defaults = [
             LLMConfig(
-                model_name="qwen2.5:3b",
+                model_name="chevalblanc/gpt-4o-mini:latest",
                 model_type=ModelType.CHAT,
                 provider_type=ProviderType.LOCAL_OLLAMA,
                 temperature=0.7,
             ),
             LLMConfig(
-                model_name="qwen2.5-coder:3b",
+                model_name="deepseek-r1:8b",
                 model_type=ModelType.CODER,
                 provider_type=ProviderType.LOCAL_OLLAMA,
                 temperature=0.2,  # coders benefit from lower temperature
+                timeout=300.0,    # CoT reasoning can take much longer
             ),
             LLMConfig(
+                # Keep the registry identifier identical to the planner,
+                # report service, and documented ``ollama pull`` command.
+                # Ollama resolves an untagged local model to its latest tag.
                 model_name="oroboroslabs/claude-fable-5Q",
                 model_type=ModelType.PROMPT_ENGINEER,
                 provider_type=ProviderType.LOCAL_OLLAMA,
                 temperature=0.4,
+                timeout=300.0,
+            ),
+            LLMConfig(
+                model_name="Tesleum/Claude-Agent:latest",
+                model_type=ModelType.PROMPT_ENGINEER,
+                provider_type=ProviderType.LOCAL_OLLAMA,
+                temperature=0.2,
+                timeout=300.0,
             ),
         ]
         for cfg in defaults:

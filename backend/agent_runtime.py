@@ -17,6 +17,7 @@ from services.memory import MemoryService
 from services.persistence import SQLiteConversationRepository
 from services.report import PdfReportService
 from services.fallback import ModelFallbackClient
+from services.attachments import SessionAttachmentStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,7 @@ class AgentRuntime:
     transport: LocalPythonTransport
     mcp_client: MCPClient
     memory: MemoryService
+    attachment_store: SessionAttachmentStore
     orchestrator: Orchestrator
     report_service: PdfReportService
 
@@ -50,6 +52,7 @@ async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
     # MongoDB.  The repository remains injectable, so tests can still use the
     # in-memory implementation and deployments can select a remote backend.
     memory = MemoryService(SQLiteConversationRepository(settings.sqlite_path))
+    attachment_store = SessionAttachmentStore()
     llm_manager = LLMManager(ollama_host=settings.ollama_url)
     prompt_engineer = PromptEngineer()
     planner = Planner()
@@ -60,6 +63,7 @@ async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
         prompt_engineer,
         memory=memory,
         mcp_client=mcp_client,
+        attachment_store=attachment_store,
     )
     report_service = PdfReportService(llm_manager, mcp_client)
     return AgentRuntime(
@@ -70,6 +74,7 @@ async def build_agent_runtime(settings: APISettings) -> AgentRuntime:
         transport=transport,
         mcp_client=mcp_client,
         memory=memory,
+        attachment_store=attachment_store,
         orchestrator=orchestrator,
         report_service=report_service,
     )

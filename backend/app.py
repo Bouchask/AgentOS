@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 from config.settings import APISettings
 from .lifespan import application_lifespan
-from .logging import configure_application_logger
+from .app_logging import configure_application_logger
 from .middleware import register_middleware
 from .observability import RequestObservability
 from .routes import create_chat_router, create_health_router, create_memory_router, create_tools_router

@@ -450,6 +450,7 @@ class Orchestrator:
         prompt_engineer: PromptEngineerProtocol,
         memory: Optional[MemoryManagerProtocol] = None,
         mcp_client: Optional[MCPClientProtocol] = None,
+        attachment_store: Any | None = None,
     ) -> None:
         """
         Initialize the Orchestrator with its collaborators.
@@ -482,6 +483,7 @@ class Orchestrator:
         self._prompt_engineer = prompt_engineer
         self._memory = memory
         self._mcp_client = mcp_client
+        self._attachment_store = attachment_store
         self._logger = logger
 
         self._logger.info(
@@ -653,6 +655,26 @@ class Orchestrator:
             GenerationError: If `LLMManager` fails to produce the final
                 tool-grounded answer.
         """
+        if plan.tool_name == "gmail" and plan.tool_arguments.get("operation") == "send":
+            arguments, draft_model = await self._prepare_email_send(plan, prepared_prompt, request, request_id)
+            tool_result = await self._execute_tool(plan, request_id, arguments=arguments)
+            return AgentResponse(
+                success=True,
+                message=f"Email sent to {arguments['to']} with subject: {arguments['subject']}",
+                model=draft_model,
+                tool_used="gmail",
+                metadata={"request_id": request_id, "email_sent": True, "recipient": arguments["to"]},
+            )
+        if plan.tool_name == "latex":
+            arguments, draft_model = await self._prepare_latex_pdf(plan, prepared_prompt, request, request_id)
+            tool_result = await self._execute_tool(plan, request_id, arguments=arguments)
+            return AgentResponse(
+                success=True,
+                message=f"PDF generated successfully and saved at {tool_result.output.get('pdf_path', 'unknown location')}",
+                model=draft_model,
+                tool_used="latex",
+                metadata={"request_id": request_id, "pdf_generated": True, "pdf_path": tool_result.output.get("pdf_path")},
+            )
         tool_result = await self._execute_tool(plan, request_id)
         answer = await self._generate_tool_answer(
             prepared_prompt, tool_result, request, request_id
@@ -749,7 +771,7 @@ class Orchestrator:
         )
         return plan
 
-    async def _execute_tool(self, plan: Plan, request_id: str) -> ToolResult:
+    async def _execute_tool(self, plan: Plan, request_id: str, *, arguments: Dict[str, Any] | None = None) -> ToolResult:
         """
         Execute the tool named by `plan` via `MCPClient`.
 
@@ -801,7 +823,7 @@ class Orchestrator:
         )
         try:
             result = await self._mcp_client.execute_tool(
-                plan.tool_name, plan.tool_arguments
+                plan.tool_name, arguments if arguments is not None else plan.tool_arguments
             )
         except Exception as exc:  # noqa: BLE001
             self._logger.error(
@@ -825,6 +847,95 @@ class Orchestrator:
             "[%s] tool execution complete | tool=%s", request_id, plan.tool_name
         )
         return result
+
+    async def _prepare_email_send(
+        self,
+        plan: Plan,
+        prepared_prompt: PreparedPrompt,
+        request: AgentRequest,
+        request_id: str,
+    ) -> tuple[Dict[str, Any], str | None]:
+        """Draft a mail with DeepSeek using prior session context, then attach the saved CV.
+
+        The planner selects the action and delivery fields only.  The model is
+        responsible for the natural-language body, with conversation memory
+        providing the earlier resume analysis.  This prevents brittle regexes
+        from pretending to know the content of a user's CV.
+        """
+        arguments = dict(plan.tool_arguments)
+        if not arguments.get("to"):
+            raise ToolExecutionError("Email recipient is missing from the request.")
+        if arguments.get("require_attachment"):
+            if self._attachment_store is None:
+                raise ToolExecutionError("No session attachment store is configured; upload the resume again before sending.")
+            attachment = await self._attachment_store.latest_pdf(request.session_id)
+            if attachment is None:
+                raise ToolExecutionError("No resume PDF is available in this session. Upload the resume, then ask to send it.")
+            arguments["attachments"] = [attachment]
+        history = await self._get_history_if_available(request.session_id)
+        drafting_prompt = (
+            "Write the body of an email based on the user's request. "
+            "Use the prior conversation as context to determine what content should be sent. "
+            "If the user asks to send a previous response or explanation, include that content accurately. "
+            "Do not include a subject line, greeting metadata, or Markdown formatting.\n\n"
+            f"Latest request: {prepared_prompt.original_prompt}"
+        )
+        try:
+            draft = await self._llm_manager.chat(
+                drafting_prompt,
+                system_prompt="You are an accurate professional email-writing assistant.",
+                history=history,
+                model_name="deepseek-r1:8b",
+            )
+        except Exception as exc:
+            raise GenerationError(f"DeepSeek email drafting failed: {exc}") from exc
+        if not getattr(draft, "success", False) or not str(getattr(draft, "content", "")).strip():
+            raise GenerationError(f"DeepSeek email drafting failed: {getattr(draft, 'error', 'empty draft')}")
+        arguments["body"] = str(draft.content).strip()
+        return arguments, getattr(draft, "model", None)
+
+    async def _prepare_latex_pdf(
+        self,
+        plan: Plan,
+        prepared_prompt: PreparedPrompt,
+        request: AgentRequest,
+        request_id: str,
+    ) -> tuple[Dict[str, Any], str | None]:
+        """Draft LaTeX source code with DeepSeek, avoiding complex JSON encoding issues in the planner."""
+        arguments = dict(plan.tool_arguments)
+        history = await self._get_history_if_available(request.session_id)
+        
+        drafting_prompt = (
+            "Write ONLY the raw LaTeX body content for the user's requested PDF document. "
+            "Do NOT include the preamble (\\documentclass, \\begin{document}, etc.), as this will be inserted automatically into a pre-existing template. "
+            "Just output the raw LaTeX code for the document's body. Do not enclose the output in markdown code blocks.\n\n"
+            f"Latest request: {prepared_prompt.original_prompt}"
+        )
+        
+        try:
+            draft = await self._llm_manager.chat(
+                drafting_prompt,
+                system_prompt="You are an expert LaTeX developer. Output ONLY valid, raw LaTeX code without any markdown formatting, preambles, or explanations.",
+                history=history,
+                model_name="deepseek-r1:8b",
+            )
+        except Exception as exc:
+            raise GenerationError(f"DeepSeek LaTeX drafting failed: {exc}") from exc
+            
+        if not getattr(draft, "success", False) or not str(getattr(draft, "content", "")).strip():
+            raise GenerationError(f"DeepSeek LaTeX drafting failed: {getattr(draft, 'error', 'empty draft')}")
+            
+        # Strip potential markdown blocks if the model ignored instructions
+        content = str(draft.content).strip()
+        if content.startswith("```latex"):
+            content = content[8:]
+        elif content.startswith("```"):
+            content = content[3:]
+        if content.endswith("```"):
+            content = content[:-3]
+            
+        arguments["content"] = content.strip()
+        return arguments, getattr(draft, "model", None)
 
     async def _generate_answer(
         self,

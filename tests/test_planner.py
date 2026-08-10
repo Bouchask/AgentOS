@@ -72,13 +72,10 @@ async def test_direct_plan_selects_model_without_tool(
     ("prompt", "expected_tool"),
     [
         ("Search latest AI news online", "search"),
-        ("What is the weather forecast for Casablanca?", "weather"),
         ("Query the database for customer records", "mongodb"),
-        ("Check my calendar", "calendar"),
         ("Send an email to the engineering team", "gmail"),
         ("Read the files in the project directory", "filesystem"),
         ("Read file reports/mcp.pdf", "pdf"),
-        ("Find open GitHub issues", "github"),
     ],
 )
 async def test_tool_dependent_requests_create_tool_plan(
@@ -95,6 +92,8 @@ async def test_tool_dependent_requests_create_tool_plan(
     assert plan.tool_name == expected_tool
     if expected_tool == "pdf":
         assert plan.tool_arguments["path"] == "reports/mcp.pdf"
+    elif expected_tool == "gmail":
+        assert plan.tool_arguments["operation"] == "send"
     else:
         assert plan.tool_arguments["query"] == prompt
     assert 0.0 <= plan.confidence <= 1.0
@@ -108,6 +107,19 @@ async def test_simple_math_remains_direct(planner: Planner) -> None:
     assert plan.requires_tool is False
     assert plan.tool_call is None
     assert plan.strategy is ExecutionStrategy.DIRECT
+
+
+@pytest.mark.asyncio
+async def test_resume_send_extracts_the_gmail_delivery_fields(planner: Planner) -> None:
+    """Natural-language email requests become a complete, executable Gmail call."""
+    plan = await planner.plan(prepared("Send this resume to mr.bouchakyahya@gmail.com with subject: My resume for internship"))
+
+    assert plan.tool_name == "gmail"
+    assert plan.tool_arguments["operation"] == "send"
+    assert plan.tool_arguments["to"] == "mr.bouchakyahya@gmail.com"
+    assert plan.tool_arguments["subject"] == "My resume for internship"
+    assert plan.tool_arguments["body"]
+    assert plan.tool_arguments["require_attachment"] is True
 
 
 @pytest.mark.asyncio

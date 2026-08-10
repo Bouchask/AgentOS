@@ -12,7 +12,7 @@ from agents.orchestrator import AgentRequest
 from schemas.chat import ChatRequest
 from backend.dependencies import get_dependencies
 
-_PDF_REQUEST = re.compile(r"\b(?:pdf|latex|report|rapport)\b", re.IGNORECASE)
+_PDF_REQUEST = re.compile(r"\b(?:pdf|latex|report|rapport|resume|cv)\b", re.IGNORECASE)
 
 
 def _scoped_session(request: Request, session_id: str) -> str:
@@ -101,9 +101,13 @@ def create_chat_router():
                 return {"success": False, "data": None, "error": {"code": "pdf_has_no_text", "message": "The PDF contains no extractable text. OCR is not enabled."}, "metadata": {"request_id": request.headers.get("X-Request-ID"), "latency_ms": pdf_result.latency_ms}}
             attachment["characters"] = len(extracted_text)
             enriched_message = f"{message.strip()}\n\n[Uploaded PDF: {original_name}]\n{extracted_text}"
+            scoped_session = _scoped_session(request, session_id)
+            store = getattr(dependencies, "attachment_store", None)
+            if store is not None:
+                await store.save_pdf(scoped_session, uploaded_path, original_name)
             payload = ChatRequest(message=enriched_message, user_id=user_id, session_id=session_id, metadata={"client": "dashboard", "attachment": attachment})
             request_data = payload.model_dump()
-            request_data["session_id"] = _scoped_session(request, session_id)
+            request_data["session_id"] = scoped_session
             result = await dependencies.orchestrator.process(AgentRequest(**request_data))
             return _orchestrator_response(result, request, attachment=attachment)
         except (OSError, ValueError) as exc:
@@ -118,7 +122,10 @@ def create_chat_router():
         """Process one validated conversation turn and normalize its API envelope."""
         if dependencies.report_service is not None and _PDF_REQUEST.search(payload.message):
             try:
-                artifact = await dependencies.report_service.generate(payload.message)
+                scoped_session = _scoped_session(request, payload.session_id)
+                history = await dependencies.memory.get_history(scoped_session)
+                context = "\n".join(f"{item.get('role', 'user')}: {item.get('content', '')}" for item in history)
+                artifact = await dependencies.report_service.generate(payload.message, context=context)
                 filename = artifact["filename"]
                 pdf = {"preview_url": f"/tools/latex/artifacts/{filename}", "download_url": f"/tools/latex/artifacts/{filename}?download=true"}
                 # PDF requests bypass the normal Orchestrator path, so persist
@@ -126,7 +133,7 @@ def create_chat_router():
                 # consistent with ordinary chat requests.
                 try:
                     await dependencies.memory.append_turn(
-                        _scoped_session(request, payload.session_id),
+                        scoped_session,
                         user_message=payload.message,
                         assistant_message="Your report has been generated as a PDF.",
                     )

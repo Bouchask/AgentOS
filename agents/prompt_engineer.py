@@ -170,7 +170,10 @@ class IntentSignalClassifier:
         PromptType.TRANSLATION: ((r"\b(translate|translation|in [a-z]+ please)\b", 5),),
         PromptType.RESEARCH: ((r"\b(research|sources?|citations?|literature|latest|compare.*evidence)\b", 4),),
         PromptType.ANALYSIS: ((r"\b(analy[sz]e|analysis|evaluate|trade-?offs?|root cause|pros and cons)\b", 4),),
-        PromptType.TOOL_CALL: ((r"\b(search|look up|find|browse|fetch|calculate|query)\b.{0,60}\b(web|online|database|files?|weather|news)\b", 4),),
+        PromptType.TOOL_CALL: (
+            (r"\b(search|look up|find|browse|fetch|calculate|query)\b.{0,60}\b(web|online|database|files?|weather|news)\b", 4),
+            (r"\bsend\b.{0,100}\bto\s+[^\s@]+@[^\s@]+|\b(?:send|draft) (?:an )?(?:email|mail)\b", 5),
+        ),
         PromptType.CREATIVE: ((r"\b(write|create|brainstorm|compose|draft)\b.{0,40}\b(story|poem|song|scene|fiction|creative)\b", 5),),
         PromptType.CHAT: ((r"^(hi|hello|hey|how are you|thanks)[!.?\s]*$", 5),),
         PromptType.SYSTEM: ((r"\b(system prompt|assistant policy|instruction hierarchy)\b", 3),),

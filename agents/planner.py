@@ -134,25 +134,19 @@ class PlannerConfig(BaseModel):
 
     models: dict[str, str] = Field(
         default_factory=lambda: {
-            "general": "qwen2.5:3b",
-            "coding": "qwen2.5-coder:3b",
+            "general": "chevalblanc/gpt-4o-mini:latest",
+            "coding": "deepseek-r1:8b",
             "creative": "oroboroslabs/claude-fable-5Q",
-            "reasoning": "qwen2.5:3b",
+            "reasoning": "Tesleum/Claude-Agent:latest",
         }
     )
     tools: dict[str, str] = Field(
         default_factory=lambda: {
             "search": "search",
-            "weather": "weather",
             "database": "mongodb",
-            "calendar": "calendar",
             "email": "gmail",
             "filesystem": "filesystem",
             "pdf": "pdf",
-            "github": "github",
-            "calculator": "calculator",
-            "terminal": "terminal",
-            "vector_search": "vector_search",
         }
     )
     high_complexity_score: float = Field(default=5.0, gt=0)
@@ -211,7 +205,7 @@ class PreparedPromptIntentClassifier:
         "weather": r"\b(current weather|weather forecast|temperature (?:in|for)|forecast)\b",
         "database": r"\b(query (?:the )?(?:database|mongodb)|find (?:records|documents)|database records?)\b",
         "calendar": r"\b(check|add to|create|update) (?:my )?(?:calendar|schedule)|\bschedule (?:a )?(?:meeting|appointment)\b",
-        "email": r"\b(send|read|check|search) (?:an )?email\b|\b(?:gmail|inbox)\b",
+        "email": r"\b(send|read|check|search) (?:an )?(?:email|mail)\b|\b(?:gmail|inbox)\b|\bsend\b.{0,100}\bto\s+[^\s@]+@[^\s@]+",
         "filesystem": r"\b(list|read|open|find) (?:the )?(?:files?|folders?|directories)\b",
         "github": r"\b(github|pull request|repository|issue)\b",
         "math": r"\b(calculate|compute|solve)\b|[0-9]+\s*[+*/^-]\s*[0-9]+",
@@ -264,12 +258,13 @@ class CapabilityToolSelector:
         ("weather", r"\b(current weather|weather forecast|temperature (?:in|for)|forecast)\b"),
         ("database", r"\b(query (?:the )?(?:database|mongodb)|find (?:records|documents)|database records?)\b"),
         ("calendar", r"\b(check|add to|create|update) (?:my )?(?:calendar|schedule)|\bschedule (?:a )?(?:meeting|appointment)\b"),
-        ("email", r"\b(send|read|check|search) (?:an )?email\b|\b(?:gmail|inbox)\b"),
+        ("email", r"\b(send|read|check|search) (?:an )?(?:email|mail)\b|\b(?:gmail|inbox)\b|\bsend\b.{0,100}\bto\s+[^\s@]+@[^\s@]+"),
         ("pdf", r"\b(?:read|extract|open|summarize|analyze)\s+(?:(?:the|a)\s+)?(?:text from\s+|contents of\s+)?(?:pdf\b|file\s+[^\s]+\.pdf\b)|\bpdf file\b"),
         ("filesystem", r"\b(list|read|open|find) (?:the )?(?:files?|folders?|directories)\b"),
         ("github", r"\b(github|pull request|repository|issue)\b"),
         ("calculator", r"\b(calculate|compute)\b|\d+\s*[+*/^-]\s*\d+"),
         ("vector_search", r"\b(search (?:our|the) documents|knowledge base|semantic search)\b"),
+        ("latex", r"\b(?:generate|create|write|make).*(?:pdf|latex)\b"),
     )
 
     def __init__(self, tools: Mapping[str, str], max_query_characters: int) -> None:
@@ -319,7 +314,23 @@ class CapabilityToolSelector:
             return {"query": self._query(text), "action": action, "path": match.group(1) if match else "."}
         if capability == "email":
             operation = "send" if re.search(r"\bsend\b", text, re.IGNORECASE) else "read" if re.search(r"\b(read|check)\b", text, re.IGNORECASE) else "search"
-            return {"query": self._query(text), "operation": operation}
+            if operation != "send":
+                return {"query": self._query(text), "operation": operation}
+            recipient = re.search(r"\bto\s+([^\s,;]+@[^\s,;]+)", text, re.IGNORECASE)
+            subject = re.search(r"\bsubject\s*[:=]\s*([^\n]+)", text, re.IGNORECASE)
+            subject_text = subject.group(1).strip(" \t\"'") if subject else "Message from AgentOS"
+            
+            arguments = {
+                "operation": "send",
+                "to": recipient.group(1) if recipient else "",
+                "subject": subject_text,
+                "body": "Hello,\n\nI would like to submit my resume for your consideration.\n\nBest regards,",
+            }
+            if re.search(r"\b(?:resume|cv)\b", text, re.IGNORECASE):
+                arguments["require_attachment"] = True
+            return arguments
+        if capability == "latex":
+            return {"content": "[DELEGATED_TO_ORCHESTRATOR]"}
         return {"query": self._query(text)}
 
 
@@ -404,8 +415,19 @@ class Planner:
         Returns:
             An ``ExecutionPlan`` structurally compatible with Orchestrator Plan.
         """
-        del request
-        return await self.plan(prompt)
+        plan = await self.plan(prompt)
+        # Attachments are request-scoped binary data supplied by the API.  They
+        # must never become prompt text or plan metadata, but a Gmail send
+        # needs them in the tool arguments for this one execution.
+        attachments = getattr(request, "metadata", {}).get("email_attachments", [])
+        if plan.tool_name == self._config.tools.get("email") and attachments:
+            if not isinstance(attachments, list):
+                raise PlanningError("email_attachments must be a list")
+            assert plan.tool_call is not None
+            plan.tool_call.arguments = {**plan.tool_call.arguments, "attachments": attachments}
+            if "resume" in prompt.original_prompt.lower():
+                plan.tool_call.arguments["body"] = "Hello,\n\nPlease find my resume attached for your consideration.\n\nBest regards,"
+        return plan
 
     def determine_intent(self, prompt: PreparedPrompt) -> tuple[str, float]:
         """Aggregate intent signals from injected classifiers.
@@ -518,7 +540,11 @@ class Planner:
             A configured model identifier.
         """
         del complexity
-        if intent == "coding" or prompt.prompt_type is PromptType.CODING:
+        
+        # User preference: Force PDF generation to use the coder model (DeepSeek)
+        if re.search(r"\b(generate|create|write|make).*(pdf|latex)\b", prompt.optimized_prompt, re.IGNORECASE):
+            role = "coding"
+        elif intent == "coding" or prompt.prompt_type is PromptType.CODING:
             role = "coding"
         elif intent == "creative" or prompt.prompt_type is PromptType.CREATIVE:
             role = "creative"

@@ -180,6 +180,14 @@ found”. Configure an OAuth-backed `GmailProvider` before enabling real mailbox
 reads or sends; the default provider never contacts Google and reports
 `applied: false`.
 
+To enable real outbound Gmail sends, create an OAuth access token with the
+`gmail.send` scope, then set `GMAIL_SEND_ENABLED=true` and
+`GMAIL_ACCESS_TOKEN`. After a PDF resume is uploaded, the latest PDF is kept
+privately for that session. A later message such as `Send this resume to
+name@example.com with subject: Internship application` is planned as a Gmail
+send: DeepSeek drafts the body from the saved conversation context and the
+stored PDF is attached. The file is never inserted into the LLM prompt.
+
 ## Installation
 
 Python 3.12+ is recommended. The repository already contains a virtual environment in the development workspace; create a new one for another machine if needed.

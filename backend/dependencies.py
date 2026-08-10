@@ -24,6 +24,7 @@ class BackendDependencies:
     memory: Any
     orchestrator: Any
     report_service: Any | None = None
+    attachment_store: Any | None = None
 
 def get_dependencies(request: Request) -> BackendDependencies:
     """Resolve initialized dependencies from FastAPI application state.

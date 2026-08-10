@@ -44,12 +44,14 @@ class LatexToolServer:
         """Expose the compile operation and its safe input contract."""
         return ToolInfo(
             name="latex",
-            description="Compile validated LaTeX source into a local PDF artifact.",
+            description="Compile validated LaTeX content into a local PDF artifact using a high-quality modern template. Provide only the body content.",
             input_schema={
                 "type": "object",
-                "required": ["source"],
+                "required": ["content"],
                 "properties": {
-                    "source": {"type": "string", "minLength": 1},
+                    "title": {"type": "string", "maxLength": 200},
+                    "author": {"type": "string", "maxLength": 100},
+                    "content": {"type": "string", "minLength": 1},
                     "filename": {"type": "string", "pattern": r"^[a-zA-Z0-9_-]{1,80}$"},
                 },
             },
@@ -59,16 +61,51 @@ class LatexToolServer:
 
     async def execute(self, request: ToolRequest) -> ToolResult:
         """Compile one source document and return its PDF path and metadata."""
-        source = request.arguments.get("source")
+        content = request.arguments.get("content")
+        title = request.arguments.get("title", "Generated Report")
+        author = request.arguments.get("author", "AI Assistant")
         filename = request.arguments.get("filename", "document")
         try:
             safe_name = self._validate_filename(filename)
-            if not isinstance(source, str) or not source.strip():
-                raise ValueError("'source' must be a non-empty string")
-            if len(source) > self._max_source_characters:
-                raise ValueError("LaTeX source exceeds the configured size limit")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("'content' must be a non-empty string")
+            if len(content) > self._max_source_characters:
+                raise ValueError("LaTeX content exceeds the configured size limit")
             if shutil.which(self._executable) is None:
                 raise RuntimeError(f"LaTeX compiler '{self._executable}' is not installed")
+            
+            source = f"""\\documentclass[11pt,a4paper]{{article}}
+\\usepackage[margin=1in]{{geometry}}
+\\usepackage{{xcolor}}
+\\usepackage{{mathpazo}} % Palatino font
+\\usepackage{{helvet}} % Helvetica for sans-serif
+\\usepackage[T1]{{fontenc}}
+\\usepackage{{titlesec}}
+\\usepackage{{fancyhdr}}
+\\usepackage[colorlinks=true,linkcolor=blue!70!black,urlcolor=blue!70!black]{{hyperref}}
+\\usepackage{{tcolorbox}}
+
+\\definecolor{{brandblue}}{{rgb}}{{0.0, 0.2, 0.4}}
+\\titleformat{{\\section}}{{\\color{{brandblue}}\\normalfont\\Large\\sffamily\\bfseries}}{{\\thesection}}{{1em}}{{}}
+\\titleformat{{\\subsection}}{{\\color{{brandblue!80}}\\normalfont\\large\\sffamily\\bfseries}}{{\\thesubsection}}{{1em}}{{}}
+
+\\pagestyle{{fancy}}
+\\fancyhf{{}}
+\\rhead{{\\sffamily\\small {author}}}
+\\lhead{{\\sffamily\\small {title}}}
+\\cfoot{{\\sffamily\\thepage}}
+
+\\title{{\\vspace{{-1.5cm}}\\color{{brandblue}}\\sffamily\\bfseries\\Huge {title}}}
+\\author{{\\sffamily\\Large {author}}}
+\\date{{\\sffamily\\today}}
+
+\\begin{{document}}
+\\maketitle
+\\thispagestyle{{fancy}}
+
+{content}
+
+\\end{{document}}"""
             self._output_dir.mkdir(parents=True, exist_ok=True)
             self._cleanup_expired()
             started = time.monotonic()
@@ -109,7 +146,32 @@ class LatexToolServer:
                 artifact.unlink(missing_ok=True)
 
     async def _compile(self, source: str, filename: str) -> bytes:
-        """Compile in an isolated temporary directory and return PDF bytes."""
+        """Compile in isolation, retrying once without a broken generated TOC."""
+        try:
+            return await self._compile_once(source, filename)
+        except RuntimeError as first_error:
+            # Local LLMs occasionally emit an invalid counter/TOC entry.  The
+            # report remains useful without a contents page, and retrying with
+            # the command removed avoids returning an opaque TeX failure.
+            if r"\tableofcontents" not in source:
+                raise
+            fallback_source = re.sub(r"^[ \t]*\\tableofcontents\s*$", "", source, flags=re.MULTILINE)
+            # Also discard non-numeric counter directives commonly emitted by
+            # models (for example ``\\setcounter{tocdepth}{\\value{section}}``).
+            fallback_source = re.sub(
+                r"\\setcounter\{(?:tocdepth|secnumdepth)\}\{[^}]*\}",
+                "",
+                fallback_source,
+            )
+            if fallback_source == source:
+                raise
+            try:
+                return await self._compile_once(fallback_source, filename)
+            except RuntimeError:
+                raise first_error
+
+    async def _compile_once(self, source: str, filename: str) -> bytes:
+        """Run one isolated pdflatex attempt and return PDF bytes."""
         import tempfile
 
         with tempfile.TemporaryDirectory(prefix="mcp-latex-") as directory:
