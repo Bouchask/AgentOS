@@ -44,9 +44,9 @@ def prepared(text: str, prompt_type: PromptType = PromptType.GENERAL, tokens: in
 @pytest.mark.parametrize(
     ("prompt", "prompt_type", "expected_model"),
     [
-        ("Write a Python function", PromptType.CODING, "qwen2.5-coder:3b"),
+        ("Write a Python function", PromptType.CODING, "deepseek-r1:8b"),
         ("Write a short story", PromptType.CREATIVE, "oroboroslabs/claude-fable-5Q"),
-        ("Explain HTTP status codes", PromptType.GENERAL, "qwen2.5:3b"),
+        ("Explain HTTP status codes", PromptType.GENERAL, "chevalblanc/gpt-4o-mini:latest"),
     ],
 )
 async def test_direct_plan_selects_model_without_tool(
@@ -130,7 +130,7 @@ async def test_analysis_uses_reasoning_strategy(planner: Planner) -> None:
     assert plan.requires_tool is False
     assert plan.strategy is ExecutionStrategy.CHAIN_OF_THOUGHT
     assert plan.complexity is Complexity.MEDIUM
-    assert plan.preferred_model == "qwen2.5:3b"
+    assert plan.preferred_model == "Tesleum/Claude-Agent:latest"
 
 
 def test_intent_detection_uses_prompt_type_and_capability_signals(planner: Planner) -> None:
@@ -315,7 +315,7 @@ async def test_planner_integrates_with_prompt_engineer_output() -> None:
     plan = await Planner().plan(prepared_prompt)
 
     assert plan.requires_tool is False
-    assert plan.preferred_model == "qwen2.5-coder:3b"
+    assert plan.preferred_model == "deepseek-r1:8b"
     assert plan.metadata["source_prompt_type"] == "coding"
 
 
