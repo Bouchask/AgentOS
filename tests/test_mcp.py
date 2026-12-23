@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 import pytest_asyncio
 
@@ -153,7 +155,11 @@ async def test_client_health_contains_each_discovered_server(local_client: MCPCl
 
     assert health["status"] in {HealthStatus.HEALTHY.value, HealthStatus.DEGRADED.value}
     assert [tool["name"] for tool in health["tools"]] == ["analysis", "filesystem", "gmail", "latex", "mongodb", "pdf", "search"]
-    assert all(tool["status"] in {HealthStatus.HEALTHY.value, HealthStatus.DEGRADED.value} for tool in health["tools"])
+    for tool in health["tools"]:
+        if tool["name"] == "latex" and shutil.which("pdflatex") is None:
+            assert tool["status"] == HealthStatus.UNHEALTHY.value
+        else:
+            assert tool["status"] in {HealthStatus.HEALTHY.value, HealthStatus.DEGRADED.value}
 
 
 @pytest.mark.asyncio

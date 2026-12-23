@@ -1,4 +1,8 @@
-# AI Agent Platform
+# AgentOS — Local-First AI Agent Platform
+
+[![CI](https://github.com/Bouchask/AgentOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Bouchask/AgentOS/actions/workflows/ci.yml)
+
+**Engineering focus:** dependency-injected agent orchestration, typed tool execution, local inference and reproducible testing. The frontend and backend are tested separately in GitHub Actions.
 
 An async, local-first AI agent platform that turns a user request into a planned action, discovers and executes safe MCP tools, and asks a language model to produce a grounded final answer.
 
@@ -43,46 +47,16 @@ The pipeline is asynchronous and dependency-injected. It can run without an exte
 
 ## Models and their roles
 
-The platform does not claim a model is universally “more powerful.” The useful distinction is which task each model is configured to perform and how much local hardware is available.
+The default model registry and planner use four local Ollama identifiers. These are configuration choices, not comparative performance claims.
 
-### Qwen 2.5 3B — general and reasoning
+| Role | Default configured identifier |
+| --- | --- |
+| General | `chevalblanc/gpt-4o-mini:latest` |
+| Coding | `deepseek-r1:8b` |
+| Creative | `oroboroslabs/claude-fable-5Q` |
+| Reasoning | `Tesleum/Claude-Agent:latest` |
 
-Identifier: `qwen2.5:3b`
-
-This is the default local model in `LLMManager` and the planner’s `general` and `reasoning` roles. It is a practical small model for:
-
-- conversational answers;
-- analysis and structured reasoning;
-- tool-result interpretation;
-- low-latency local development.
-
-Its main advantage is a relatively small resource footprint. Larger Qwen variants can be selected by registering a different model identifier without changing the Orchestrator or MCP code.
-
-### Qwen 2.5 Coder 3B — coding
-
-Identifier: `qwen2.5-coder:3b`
-
-The planner selects this role for coding prompts. It is intended for:
-
-- Python and TypeScript generation;
-- code explanation and refactoring;
-- tests and implementation suggestions;
-- repository-aware engineering conversations.
-
-The model name is configuration data. It can be replaced by another coding model through `PlannerConfig` and the `LLMManager` model registry.
-
-### Claude Fable 5Q — creative and prompt work
-
-Identifier: `oroboroslabs/claude-fable-5Q`
-
-This is the configured creative model role. The reusable `FableProvider` in `llm/fable.py` describes capabilities for:
-
-- creative writing;
-- prompt optimization;
-- prompt rewriting;
-- imaginative responses that preserve the user’s intent.
-
-“Fable 5Q” is a local Ollama model identifier in this project, not a remote Anthropic API connection. Its actual quality and speed depend on the installed model, quantization, context size, and machine hardware.
+Community model identifiers do not imply access to official hosted OpenAI or Anthropic services. Confirm the desired models and their licenses in your local Ollama installation; the Qwen provider remains an extension option. Model identifiers are replaceable through the planner and LLM manager configuration.
 
 ### Provider layer
 
@@ -148,10 +122,8 @@ result = await client.execute_tool(
     "latex",
     {
         "filename": "snack-report",
-        "source": r"""\documentclass{article}
-\begin{document}
-Fast Food Snack Management Report
-\end{document}""",
+        "title": "Example report",
+    "content": r"\section{Overview}Example report body.",
     },
 )
 ```
@@ -218,9 +190,10 @@ ollama serve
 Pull the models used by the default registry. The exact Fable identifier must exist in your local Ollama catalogue:
 
 ```bash
-ollama pull qwen2.5:3b
-ollama pull qwen2.5-coder:3b
+ollama pull chevalblanc/gpt-4o-mini:latest
+ollama pull deepseek-r1:8b
 ollama pull oroboroslabs/claude-fable-5Q
+ollama pull Tesleum/Claude-Agent:latest
 ```
 
 If a model is unavailable, the API still starts and `/health` reports the LLM component as unhealthy; chat generation will return a structured failure instead of an unhandled exception.
@@ -286,7 +259,7 @@ source venv/bin/activate
 python -m pytest -q
 ```
 
-The tests do not require Ollama, internet access, an external database, or a real MCP server. SQLite tests use temporary files and deterministic local tools. Frontend type checking and production bundling are verified with:
+The tests do not require Ollama, an external database, or a real MCP server. SQLite and deterministic local tools are used for offline checks. PDF compilation tests require `pdflatex` and template packages (on Ubuntu: `texlive-latex-base texlive-latex-extra texlive-fonts-recommended`); the CI installs these dependencies. Other tests may skip when their optional system tools are absent. Frontend type checking and production bundling are verified with:
 
 ```bash
 cd frontend

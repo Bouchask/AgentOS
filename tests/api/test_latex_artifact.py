@@ -1,5 +1,6 @@
 """PDF preview/download route tests."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,10 @@ from config.settings import APISettings
 @pytest.mark.asyncio
 async def test_latex_artifact_can_be_previewed_and_downloaded(tmp_path: Path) -> None:
     """Compile one artifact, then verify both browser preview and download modes."""
+    if shutil.which("pdflatex") is None:
+        pytest.skip("pdflatex is not installed")
     runtime = await build_agent_runtime(APISettings())
-    latex = await runtime.mcp_client.execute_tool("latex", {"filename": "api-test", "source": r"\documentclass{article}\begin{document}API\end{document}"})
+    latex = await runtime.mcp_client.execute_tool("latex", {"filename": "api-test", "content": r"\section{API}Artifact preview test."})
     assert latex.success is True
 
     def factory(settings, logger):
